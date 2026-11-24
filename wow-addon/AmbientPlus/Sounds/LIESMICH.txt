@@ -1,0 +1,18 @@
+Lege hier deine Sounddateien ab (.ogg empfohlen, alternativ .mp3).
+Die Dateinamen müssen zu Config.lua passen. Standardmäßig erwartet:
+
+forest_day_loop.ogg  forest_night_loop.ogg  bird_01.ogg bird_02.ogg bird_03.ogg woodpecker.ogg
+owl_01.ogg wolf_howl_01.ogg cricket_burst.ogg
+desert_wind_loop.ogg hawk_cry.ogg
+snow_wind_loop.ogg
+swamp_loop.ogg frog_01.ogg frog_02.ogg bubble.ogg
+jungle_loop.ogg monkey_01.ogg parrot_01.ogg
+waves_loop.ogg seagull_01.ogg seagull_02.ogg
+city_crowd_loop.ogg anvil_01.ogg bell_01.ogg dog_bark.ogg
+cave_drone_loop.ogg water_drip_01.ogg water_drip_02.ogg rock_fall.ogg
+tavern_loop.ogg
+underwater_loop.ogg
+
+Fehlende Dateien werden einfach übersprungen (mit /ap debug siehst du welche).
+Nach dem Hinzufügen neuer Dateien WoW komplett neu starten!
+Loops: "length" in Config.lua auf die echte Länge der Datei in Sekunden setzen.

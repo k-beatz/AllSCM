@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: AmbientPlus
+## Notes: Spielt zusätzliche Umgebungsgeräusche abhängig von Zone, Tageszeit, Innenraum und Wasser.
+## Notes-deDE: Spielt zusätzliche Umgebungsgeräusche abhängig von Zone, Tageszeit, Innenraum und Wasser.
+## Version: 0.1.0
+## SavedVariables: AmbientPlusDB
+## IconTexture: Interface\Icons\Spell_Nature_Tranquility
+
+Config.lua
+Core.lua
