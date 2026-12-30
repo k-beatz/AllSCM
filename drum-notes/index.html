@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Schlagzeugnoten</title>
+<meta name="claude:search" content="A German-language phone app for writing drum notation. You tap a rhythm on a drumhead or on instrument pads along with a metronome and it appears as notes on a five-line staff, or you enter note values by hand. White sheet music above a red control deck. Also: drum tab writer, rhythm transcriber, Schlagzeug Noten App, tap to notation.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#a3182b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drumnoten">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="songs" aria-haspopup="dialog"><span id="title">Schlagzeugnoten</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+  <button id="undo" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button id="redo" aria-label="Wiederholen"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+  <button id="settings" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+  <claude-share></claude-share>
+</header>
+
+<main id="sheet" aria-label="Notenblatt">
+  <div id="paper"><div id="mark"></div><div id="cursor"></div><div id="head"></div><div id="notes"></div></div>
+</main>
+
+<section id="deck">
+  <div class="row transport">
+    <button id="play" class="round" aria-label="Abspielen"></button>
+    <button id="metro" aria-label="Metronom" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M8 3h8l4 18H4L8 3ZM6 15h12M12 15l6-9"/></svg></button>
+    <div class="tempo"><button id="slower" aria-label="Langsamer">−</button><label><span id="unit"></span><input id="bpm" type="number" inputmode="numeric" min="30" max="260" aria-label="Tempo in Schlägen pro Minute"></label><button id="faster" aria-label="Schneller">+</button></div>
+    <select id="sig" aria-label="Taktart"></select>
+  </div>
+  <div class="tabs" role="tablist">
+    <button id="tab-tap" role="tab" aria-controls="tap">Tippen</button>
+    <button id="tab-write" role="tab" aria-controls="write">Schreiben</button>
+  </div>
+
+  <div id="tap" role="tabpanel" aria-labelledby="tab-tap">
+    <div class="row"><span class="label">Raster</span><div class="seg" id="grid"></div></div>
+    <div class="row"><span class="label">Fläche</span><div class="seg" id="surface"></div><span class="label">Schleife</span><div class="seg" id="loop"></div></div>
+    <div class="chips" id="chips"></div>
+    <div id="stage">
+      <button id="drum"><span id="drum-name"></span><small id="drum-hint"></small></button>
+      <div id="pads"></div>
+    </div>
+    <button id="rec"><i></i><span></span></button>
+  </div>
+
+  <div id="write" role="tabpanel" aria-labelledby="tab-write">
+    <div class="row"><div class="seg values" id="values"></div><button id="dot" aria-pressed="false" aria-label="Punktiert"><b>•</b></button></div>
+    <div class="grid" id="keys"></div>
+    <div class="row four">
+      <button id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <button id="rest">Pause</button>
+      <button id="chord" aria-pressed="false">Akkord</button>
+      <button id="del" aria-label="Letzten Schlag löschen"><svg viewBox="0 0 24 24"><path d="M9 5h11v14H9l-6-7 6-7ZM12 9.5l5 5M17 9.5l-5 5"/></svg></button>
+      <button id="fwd" aria-label="Weiter"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+    <div class="row bars"><span class="label" id="where"></span>
+      <button id="bar-add">Neuer Takt</button><button id="bar-copy">Kopieren</button><button id="bar-clear">Leeren</button><button id="bar-del">Löschen</button></div>
+  </div>
+</section>
+
+<dialog id="dlg-songs" aria-labelledby="h-songs">
+  <h2 id="h-songs">Stücke</h2>
+  <label class="field">Name<input id="name" maxlength="80" autocomplete="off"></label>
+  <ul id="list"></ul>
+  <div class="actions"><button id="new" class="main">Neues Stück</button><button data-close>Fertig</button></div>
+</dialog>
+
+<dialog id="dlg-settings" aria-labelledby="h-settings">
+  <h2 id="h-settings">Einstellungen</h2>
+  <label class="field">Lautstärke Schlagzeug<input id="vol-drums" type="range" min="0" max="1" step="0.05"></label>
+  <label class="field">Lautstärke Metronom<input id="vol-click" type="range" min="0" max="1" step="0.05"></label>
+  <label class="check"><input id="countin" type="checkbox"> Vor der Aufnahme einen Takt einzählen</label>
+  <h3>Verzögerung ausgleichen</h3>
+  <p>Landen deine Schläge immer zu spät oder zu früh, vor allem mit Bluetooth-Kopfhörern? Tippe acht Klicks mit, dann gleicht die App das aus.</p>
+  <button id="cal"></button>
+  <p id="cal-out" role="status"></p>
+  <div class="actions"><button data-close>Fertig</button></div>
+</dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
