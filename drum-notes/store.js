@@ -7,7 +7,7 @@ const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(k
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
 
 export const all = read(KEY, {}); // id → Stück; gelöschte bleiben als { id, deleted, updated } stehen
-export const prefs = { grid: 8, surface: 'one', loop: 'off', ins: 'sn', tab: 'tap', value: 16, dot: false, metro: true, countIn: true, drums: 0.9, click: 0.7, offset: 0, current: null, ...read(PREFS, {}) };
+export const prefs = { grid: 8, surface: 'one', loop: 'off', lead: 2, ins: 'sn', tab: 'tap', value: 16, dot: false, metro: true, countIn: true, drums: 0.9, click: 0.7, offset: 0, current: null, ...read(PREFS, {}) };
 export const savePrefs = () => write(PREFS, prefs);
 export const songs = () => Object.values(all).filter((s) => !s.deleted).sort((a, b) => b.updated - a.updated);
 

@@ -97,6 +97,7 @@ export function click(at, accent) {
 
 export const outputDelay = () => ctx?.outputLatency || ctx?.baseLatency || 0;
 export const ready = () => ctx?.state === 'running';
+export const context = () => ctx;
 export const now = () => ctx.currentTime;
 
 /** Zeitpunkt einer Berührung auf der Audiouhr: das, was der Spieler in dem Moment gehört hat. */
@@ -112,10 +113,10 @@ const LOOKAHEAD = 0.12;
  * Schleifen weiter; negative Werte sind der Einzähler.
  */
 export class Transport {
-  constructor(song, { from, to, loop, countIn, metronome, onEnd, onNeedBar }) {
-    Object.assign(this, { song, from, to, loop, metronome, onEnd, onNeedBar });
+  constructor(song, { from, to, loop, countIn, metronome, silent, onEnd, onNeedBar }) {
+    Object.assign(this, { song, from, to, loop, metronome, silent, onEnd, onNeedBar });
     this.skip = new Map();
-    this.next = countIn ? -meter(song).len : 0;
+    this.next = -meter(song).len * (countIn || 0);
     this.unit = unitSeconds(song);
     this.zero = ctx.currentTime + 0.12 - this.next * this.unit;
     this.timer = setInterval(() => this.pump(), 25);
@@ -159,7 +160,7 @@ export class Transport {
       const a = this.next - pass;
       const b = stop - pass;
       if (this.metronome()) this.clicksBetween(a, b, this.next);
-      for (const h of this.song.hits) {
+      for (const h of this.silent ? [] : this.song.hits) {
         const rel = h.t - this.from;
         if (rel < a - 1e-9 || rel >= b - 1e-9) continue;
         // Frisch getippte Schläge waren schon zu hören.

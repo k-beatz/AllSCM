@@ -40,11 +40,13 @@
 
   <div id="tap" role="tabpanel" aria-labelledby="tab-tap">
     <div class="row"><span class="label">Raster</span><div class="seg" id="grid"></div></div>
-    <div class="row"><span class="label">Fläche</span><div class="seg" id="surface"></div><span class="label">Schleife</span><div class="seg" id="loop"></div></div>
+    <div class="row"><span class="label">Fläche</span><div class="seg" id="surface"></div><span class="label" id="loop-label">Schleife</span><div class="seg" id="loop"></div><div class="seg" id="lead"></div></div>
     <div class="chips" id="chips"></div>
     <div id="stage">
       <button id="drum"><span id="drum-name"></span><small id="drum-hint"></small></button>
       <div id="pads"></div>
+      <div id="mic"><b id="mic-big"></b><p id="mic-text"></p><div class="meter"><i id="mic-level"></i></div>
+        <div class="row"><button id="mic-learn"></button><button id="mic-fix"></button></div></div>
     </div>
     <button id="rec"><i></i><span></span></button>
   </div>
@@ -61,6 +63,13 @@
     </div>
     <div class="row bars"><span class="label" id="where"></span>
       <button id="bar-add">Neuer Takt</button><button id="bar-copy">Kopieren</button><button id="bar-clear">Leeren</button><button id="bar-del">Löschen</button></div>
+  </div>
+
+  <div id="fix" role="group" aria-label="Unsichere Schläge prüfen">
+    <div class="row"><b id="fix-where"></b></div>
+    <p>Was hast du hier gespielt? Gelb heißt: steht in den Noten.</p>
+    <div class="grid" id="fix-keys"></div>
+    <div class="row four"><button id="fix-close">Schließen</button><button id="fix-ok">Passt, weiter</button></div>
   </div>
 </section>
 
@@ -81,6 +90,17 @@
   <button id="cal"></button>
   <p id="cal-out" role="status"></p>
   <div class="actions"><button data-close>Fertig</button></div>
+</dialog>
+<dialog id="dlg-learn" aria-labelledby="h-learn">
+  <h2 id="h-learn">Set einlernen</h2>
+  <div id="learn-intro">
+    <p>Die App lernt einmal, wie dein Set klingt. Das dauert etwa eine Minute, danach erkennt sie Bassdrum, Snare und geschlossene Hi-Hat.</p>
+    <p>Stell das Handy ein bis zwei Meter vor das Set, wo es später auch steht. Setz Kopfhörer mit Kabel auf, damit das Mikrofon das Metronom nicht hört.</p>
+    <p>Der Ton wird nur auf deinem Handy ausgewertet und nicht gespeichert.</p>
+    <label class="field" id="learn-dev-row">Mikrofon<select id="learn-dev"></select></label>
+  </div>
+  <div id="learn-live" role="status"><p id="learn-title"></p><b id="learn-big"></b><div class="meter"><i id="learn-level"></i></div><p id="learn-hint"></p></div>
+  <div class="actions"><button id="learn-start" class="main">Los</button><button data-close>Schließen</button></div>
 </dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>

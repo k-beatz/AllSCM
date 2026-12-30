@@ -48,7 +48,8 @@ function drawEvent(e, x, stemTop) {
     if (ins.open) s += `<circle cx="${n(x + HEAD / 2)}" cy="${n(stemTop - 0.75)}" r=".36" fill="none" stroke="currentColor" stroke-width=".15"/>`;
   }
   const bottom = yOf(notes[0].pos) - (notes[0].head === 'x' ? 0.4 : 0.15);
-  return s + rect(x + HEAD - 0.13, stemTop, 0.13, bottom - stemTop);
+  s += rect(x + HEAD - 0.13, stemTop, 0.13, bottom - stemTop);
+  return e.unsure ? `<g class="unsure">${s}</g>` : s;
 }
 
 function drawBeams(group, y) {

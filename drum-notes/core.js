@@ -1,5 +1,6 @@
 // Datenmodell und Notationslogik, ohne Browser-Abhängigkeiten.
 // Zeiteinheit überall: 1/64-Note. Eine Viertel ist also 16 Einheiten lang.
+// Ein Schlag: { t: Zeit, i: Instrument, d?: geschriebener Notenwert, u?: 1 = vom Mikrofon unsicher erkannt }
 // Frei (ohne Raster) eingespielte Schläge haben Kommazahlen als Zeitpunkt.
 
 /** pos: Höhe im System in halben Linienabständen, 0 = unterste Linie, 8 = oberste. */
@@ -162,6 +163,7 @@ export function notate(song) {
     const p = pos.get(h);
     const o = onsets.get(p) ?? { t: p, ins: new Set(), d: 0 };
     o.ins.add(h.i);
+    if (h.u) o.unsure = true;
     o.d = Math.max(o.d, h.d ?? Infinity);
     onsets.set(p, o);
   }
@@ -183,7 +185,7 @@ export function notate(song) {
           const next = mine[n + 1]?.t ?? end;
           const max = Math.min(o.d, next - o.t);
           const [vLen, base, dot] = VALUES.find(([l, b]) => l <= max && (o.t - start) % Math.max(1, b / 2) === 0) ?? VALUES[VALUES.length - 1];
-          events.push({ t: o.t, len: vLen, base, dot, rest: false, ins: [...o.ins] });
+          events.push({ t: o.t, len: vLen, base, dot, rest: false, ins: [...o.ins], unsure: !!o.unsure });
           pushRests(events, o.t + vLen, next, start);
         });
       }

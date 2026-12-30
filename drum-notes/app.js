@@ -4,6 +4,7 @@ import { engrave, locate, timeAt } from './engrave.js';
 import { GLYPHS } from './glyphs.js';
 import * as audio from './audio.js';
 import * as store from './store.js';
+import * as mic from './mic.js';
 
 const $ = (id) => document.getElementById(id);
 const { prefs } = store;
@@ -20,6 +21,7 @@ let transport = null;
 let recording = false;
 let undo = [];
 let redo = [];
+let fixing = null; // Zeitpunkt des Schlags, der gerade geprüft wird
 
 // ---------- Ändern, Rückgängig, Speichern ----------
 const snapshot = () => JSON.stringify([song.sig, song.bars, song.hits]);
@@ -46,6 +48,7 @@ function change(fn) {
 function travel(from, to) {
   if (!from.length) return;
   halt();
+  fixing = null;
   to.push(snapshot());
   [song.sig, song.bars, song.hits] = JSON.parse(from.pop());
   cursor = Math.min(cursor, songLength(song));
@@ -74,11 +77,12 @@ function placeCursor(follow) {
   $('mark').innerHTML = geo.lines.flatMap((l) => l.segs.filter((s) => s.bar === bar)
     .map((s) => `<i style="left:${s.x0 - 1}px;top:${l.y - 1.6 * sp}px;width:${s.x1 - s.x0}px;height:${7.2 * sp}px"></i>`)).join('');
   const at = locate(geo, cursor);
-  Object.assign($('cursor').style, { left: `${at.x - 1.5}px`, top: `${at.line.y - 1.2 * sp}px`, height: `${6.4 * sp}px`, display: prefs.tab === 'write' && !transport ? '' : 'none' });
+  Object.assign($('cursor').style, { left: `${at.x - 1.5}px`, top: `${at.line.y - 1.2 * sp}px`, height: `${6.4 * sp}px`, display: (prefs.tab === 'write' || fixing !== null) && !transport ? '' : 'none' });
   if (follow) reveal(at.line);
   const local = cursor - bar * len;
   const m = meter(song);
   $('where').textContent = cursor >= songLength(song) ? 'Ende' : `Takt ${bar + 1}, Schlag ${(1 + local / (64 / m.den)).toLocaleString('de', { maximumFractionDigits: 2 })}`;
+  for (const b of $('fix-keys').children) b.classList.toggle('set', fixing !== null && core.findHit(song, b.dataset.i, fixing) >= 0);
   for (const b of $('keys').children) b.classList.toggle('set', core.findHit(song, b.dataset.i, cursor) >= 0);
 }
 function reveal(line) {
@@ -102,29 +106,45 @@ function sync() {
   $('unit').innerHTML = `${noteIcon(m.pulse === 8 ? 8 : 16)}${m.pulse === 24 ? '<b>.</b>' : ''} =`;
   $('sig').value = song.sig;
   $('sig').disabled = !!transport;
-  for (const t of ['tap', 'write']) { $(t).hidden = prefs.tab !== t; $(`tab-${t}`).setAttribute('aria-selected', prefs.tab === t); }
+  for (const t of ['tap', 'write']) { $(t).hidden = prefs.tab !== t || fixing !== null; $(`tab-${t}`).setAttribute('aria-selected', prefs.tab === t); }
   press($('grid'), prefs.grid);
   press($('surface'), prefs.surface);
   press($('loop'), prefs.loop);
+  press($('lead'), prefs.lead);
+  const byMic = prefs.surface === 'mic';
+  const doubts = unsureTimes().length;
+  $('fix').hidden = fixing === null;
+  $('loop').hidden = byMic;
+  $('lead').hidden = !byMic;
+  $('loop-label').textContent = byMic ? 'Vorlauf' : 'Schleife';
+  $('mic').hidden = !byMic;
+  $('mic-big').textContent = mic.current() ? 'Mikrofon bereit' : 'Set noch nicht eingelernt';
+  $('mic-big').className = '';
+  $('mic-text').textContent = mic.current() ? 'Drück Aufnehmen und spiel im Takt. Nach vier leeren Takten stoppt die Aufnahme von selbst.' : 'Die App muss einmal hören, wie dein Set klingt.';
+  $('mic-text').hidden = $('mic-learn').hidden = recording;
+  $('mic-learn').textContent = mic.current() ? 'Neu einlernen' : 'Set einlernen';
+  $('mic-fix').hidden = recording || !doubts;
+  $('mic-fix').textContent = doubts === 1 ? '1 unsicheren prüfen' : `${doubts} unsichere prüfen`;
   press($('values'), prefs.value);
   press($('chips'), prefs.ins);
   $('dot').setAttribute('aria-pressed', prefs.dot);
   $('drum').hidden = $('chips').hidden = prefs.surface !== 'one';
-  $('pads').hidden = prefs.surface === 'one';
+  $('pads').hidden = prefs.surface !== 'pads';
   $('drum-name').textContent = INST[prefs.ins].name;
   $('drum-hint').textContent = recording ? 'Tippe im Takt' : 'Hier tippen';
   $('rec').classList.toggle('on', recording);
   $('rec').lastChild.textContent = recording ? 'Aufnahme beenden' : 'Aufnehmen';
+  for (const b of [...$('surface').children, ...$('lead').children]) b.disabled = !!transport;
   for (const b of $('loop').children) b.disabled = !!transport;
   for (const b of $('write').querySelectorAll('button')) if (!b.closest('.seg')) b.disabled = recording;
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, time = 3500) {
   $('toast').textContent = text;
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), time);
 }
 
 // ---------- Abspielen und Aufnehmen ----------
@@ -132,26 +152,51 @@ let takeStart; // Stand vor der Aufnahme
 let takeBars;
 let wakeLock;
 
+let take = null; // laufende Mikrofonaufnahme
+
 async function start(rec) {
   halt();
+  const byMic = rec && prefs.surface === 'mic';
+  if (byMic && !mic.current()) { openLearn(); return; }
+  fixing = null;
   try { await audio.unlock(); } catch { toast('Der Ton konnte nicht gestartet werden. Tippe noch einmal.'); return; }
-  halt(); // falls während des Wartens doppelt getippt wurde
+  if (byMic) {
+    try { await mic.open(mic.current().device); } catch (e) { toast(mic.explain(e), 9000); return; }
+    if (document.hidden) { mic.close(); return; }
+  }
+  if (transport) return; // während des Wartens doppelt getippt
   const { len } = meter(song);
-  const loop = prefs.loop !== 'off';
+  const loop = !byMic && prefs.loop !== 'off';
   const bar = cursor >= songLength(song) && !rec ? 0 : curBar();
-  const from = prefs.loop === 'all' ? 0 : bar * len;
+  const from = loop && prefs.loop === 'all' ? 0 : bar * len;
   recording = rec;
   takeStart = snapshot();
   takeBars = song.bars;
   transport = new audio.Transport(song, {
     from, loop,
-    to: prefs.loop === 'bar' ? from + len : undefined,
-    countIn: rec && prefs.countIn,
+    to: loop && prefs.loop === 'bar' ? from + len : undefined,
+    countIn: byMic ? prefs.lead : rec && prefs.countIn ? 1 : 0,
+    silent: byMic,
     metronome: () => prefs.metro,
     onEnd: halt,
     // Ohne Schleife wächst das Stück beim Aufnehmen mit.
     onNeedBar: rec && !loop ? () => { if (!core.insertBar(song, song.bars - 1)) return false; render(); return true; } : undefined,
   });
+  if (byMic) {
+    take = { hits: new Set(), cleared: from, last: 0 };
+    mic.recognize((ins, time, unsure) => {
+      if (!transport) return;
+      const abs = transport.absAt(time);
+      for (const i of ins) {
+        const h = place(i, abs, take.hits);
+        if (!h) continue;
+        if (unsure) h.u = 1;
+        take.hits.add(h);
+        take.last = abs;
+      }
+      render();
+    }, (level) => { $('mic-level').style.transform = `scaleX(${Math.min(1, Math.sqrt(level) * 1.6)})`; });
+  }
   navigator.wakeLock?.request('screen').then((w) => { if (transport) wakeLock = w; else w.release(); }, () => {});
   placeCursor();
   sync();
@@ -162,6 +207,7 @@ function halt() {
   if (!transport) return;
   transport.stop();
   transport = null;
+  if (take) { mic.close(); take = null; $('mic-level').style.transform = ''; }
   wakeLock?.release().catch(() => {});
   wakeLock = null;
   if (recording) {
@@ -187,6 +233,21 @@ function frame() {
     }
   } else if (recording && $('rec').lastChild.textContent.startsWith('Es')) sync();
   const t = Math.max(transport.from, Math.min(transport.toSong(abs), songLength(song) - 0.01));
+  if (take) {
+    // Wie bei einem Tonband: Bassdrum, Snare und Hi-Hat an überspielten Stellen weichen der neuen Aufnahme.
+    if (abs > 0) {
+      const now = Math.min(t, songLength(song));
+      const count = song.hits.length;
+      song.hits = song.hits.filter((h) => h.t < take.cleared || h.t >= now || take.hits.has(h) || !mic.LEARNED.includes(h.i));
+      take.cleared = Math.max(take.cleared, now - 8);
+      if (song.hits.length !== count) render();
+      if (abs - Math.max(0, take.last) > 4 * m.len) { halt(); return; }
+    }
+    // Zählzeit groß anzeigen, damit man auch ohne Klick im Takt bleibt.
+    const unit = Math.floor(abs / m.click + 1e-6) * m.click;
+    $('mic-big').className = 'beat';
+    $('mic-big').textContent = (((unit % m.len) + m.len) % m.len) / m.click + 1;
+  }
   const at = locate(geo, t);
   Object.assign($('head').style, { display: 'block', left: `${at.x}px`, top: `${at.line.y - 1.2 * spacing()}px`, height: `${6.4 * spacing()}px` });
   reveal(at.line);
@@ -206,8 +267,13 @@ async function strike(ins, event, el) {
   }
   audio.play(ins);
   if (!recording) return;
-  const abs = transport.absAt(audio.heardAt(event) - prefs.offset / 1000);
-  if (abs < -4) return; // noch im Einzähler
+  place(ins, transport.absAt(audio.heardAt(event) - prefs.offset / 1000));
+  render();
+}
+
+/** Trägt einen Schlag an der Laufposition abs ein, gerückt aufs Raster. mine: Schläge, die nicht ersetzt werden. */
+function place(ins, abs, mine) {
+  if (abs < -4) return null; // noch im Einzähler
   const span = transport.end - transport.from;
   const pass = transport.loop ? Math.floor(Math.max(0, abs) / span) * span : 0;
   let local = Math.max(0, abs - pass);
@@ -216,11 +282,95 @@ async function strike(ins, event, el) {
   local = t - transport.from;
   let at = pass + local;
   if (transport.loop && local > span - 0.5) { t = transport.from; at = pass + span; }
-  while (t >= songLength(song)) if (!core.insertBar(song, song.bars - 1)) return;
-  if (core.findHit(song, ins, t) < 0) core.putHit(song, ins, t);
+  while (t >= songLength(song)) if (!core.insertBar(song, song.bars - 1)) return null;
+  const old = core.findHit(song, ins, t);
+  if (old < 0 || (mine && !mine.has(song.hits[old]))) core.putHit(song, ins, t);
   transport.skip.set(ins + t, at);
-  render();
+  return song.hits[core.findHit(song, ins, t)];
 }
+
+// ---------- Unsichere Schläge prüfen ----------
+function unsureTimes() { return [...new Set(song.hits.filter((h) => h.u).map((h) => h.t))]; }
+function openFix(t) {
+  halt();
+  fixing = cursor = t;
+  const rest = unsureTimes().length;
+  render();
+  placeCursor(true);
+  $('fix-where').textContent = `${$('where').textContent}${rest ? ` (noch ${rest} unsicher)` : ''}`;
+}
+function closeFix() { fixing = null; render(); }
+$('mic-fix').onclick = () => openFix(unsureTimes()[0]);
+$('fix-close').onclick = closeFix;
+$('fix-ok').onclick = () => {
+  change(() => { for (const h of song.hits) if (Math.abs(h.t - fixing) < 0.75) delete h.u; });
+  const left = unsureTimes();
+  if (left.length) openFix(left.find((t) => t > fixing) ?? left[0]);
+  else { closeFix(); toast('Alle Schläge geprüft.'); }
+};
+$('fix-keys').onclick = (e) => {
+  const i = e.target.closest('button')?.dataset.i;
+  if (!i) return;
+  const at = core.findHit(song, i, fixing);
+  change(() => { if (at >= 0) song.hits.splice(at, 1); else core.putHit(song, i, fixing); });
+  render();
+};
+
+// ---------- Set einlernen ----------
+let stopTeaching = null;
+const STEP_TEXT = {
+  walk: 'Geh ans Set und setz die Kopfhörer auf', quiet: 'Kurz leise sein',
+  bd: 'Spiel nur die Bassdrum', sn: 'Spiel nur die Snare', hc: 'Spiel nur die geschlossene Hi-Hat', click: 'Spiel auf jeden Klick die Snare',
+};
+function learnView(live) {
+  $('learn-intro').hidden = live;
+  $('learn-live').hidden = !live;
+  $('learn-start').hidden = live;
+}
+async function openLearn() {
+  halt();
+  learnView(false);
+  $('learn-start').textContent = 'Los';
+  $('dlg-learn').showModal();
+  listMics();
+}
+async function listMics() {
+  const list = await mic.devices();
+  const chosen = $('learn-dev').value || mic.current()?.device;
+  $('learn-dev-row').hidden = list.length < 2;
+  $('learn-dev').replaceChildren(...list.map((d, n) => new Option(d.label || `Mikrofon ${n + 1}`, d.deviceId, false, d.deviceId === chosen)));
+}
+function endLearn() { stopTeaching?.(); stopTeaching = null; wakeLock?.release().catch(() => {}); wakeLock = null; sync(); }
+$('mic-learn').onclick = openLearn;
+$('dlg-learn').onclose = endLearn;
+$('learn-start').onclick = async () => {
+  $('learn-start').disabled = true;
+  const device = $('learn-dev').value || undefined;
+  try { await audio.unlock(); await mic.open(device); } catch (e) { mic.close(); $('dlg-learn').close(); toast(mic.explain(e), 9000); return; } finally { $('learn-start').disabled = false; }
+  if (!$('dlg-learn').open) { mic.close(); return; }
+  listMics();
+  navigator.wakeLock?.request('screen').then((w) => { if (stopTeaching) wakeLock = w; else w.release(); }, () => {});
+  learnView(true);
+  stopTeaching = mic.teach(device, (s) => {
+    $('learn-level').style.transform = `scaleX(${Math.min(1, Math.sqrt(s.level ?? 0) * 1.6)})`;
+    if (s.step === 'done' || s.step === 'failed') {
+      const ok = s.step === 'done';
+      const weak = ok && mic.LEARNED.some((i) => s.found[i] < 6);
+      $('learn-title').textContent = ok ? 'Fertig eingelernt' : 'Das hat noch nicht geklappt';
+      $('learn-big').textContent = '';
+      $('learn-hint').textContent = ok
+        ? `Wiedererkannt: ${mic.LEARNED.map((i) => `${INST[i].short} ${s.found[i]} von ${s.need}`).join(', ')}.${weak ? ' Das ist wenig. Stell das Handy anders hin und lerne neu ein.' : ''}`
+        : 'Die Schläge lagen nicht nah genug an den Klicks. Hört das Mikrofon vielleicht das Metronom mit? Versuche es mit Kopfhörern noch einmal.';
+      $('learn-start').hidden = false;
+      $('learn-start').textContent = 'Noch einmal';
+      endLearn();
+      return;
+    }
+    $('learn-title').textContent = STEP_TEXT[s.step];
+    $('learn-big').textContent = s.step === 'quiet' ? '…' : s.step === 'walk' ? s.count : `${s.count}/${s.need}`;
+    $('learn-hint').textContent = s.hint ? 'Ich höre noch nichts. Steht das Handy nah genug?' : s.step === 'walk' || s.step === 'quiet' ? '' : s.step === 'click' ? 'Gleichmäßig weiterspielen' : 'Einzelne Schläge, etwa einer pro Sekunde';
+  });
+};
 
 // ---------- Schreiben ----------
 const stepLength = () => Math.max(1, prefs.value * (prefs.dot ? 1.5 : 1));
@@ -278,6 +428,7 @@ function editBar(fn, next) {
 function openSong(next) {
   halt();
   saveNow();
+  fixing = null;
   song = next;
   prefs.current = song.id;
   store.savePrefs();
@@ -373,22 +524,24 @@ function noteIcon(base) {
   return `<svg viewBox="-1 -4 4 5.2"><path d="${GLYPHS.black.d}"/><path d="M1.05-3.4h.13V0h-.13Z"/>${flag}</svg>`;
 }
 options($('grid'), [[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64'], [0, 'Aus']], (v) => { prefs.grid = +v; });
-options($('surface'), [['one', 'Eine'], ['pads', 'Pads']], (v) => { prefs.surface = v; });
+options($('surface'), [['one', 'Eine'], ['pads', 'Pads'], ['mic', 'Mikro']], (v) => { prefs.surface = v; });
 options($('loop'), [['off', 'Aus'], ['bar', 'Takt'], ['all', 'Alles']], (v) => { prefs.loop = v; });
+options($('lead'), [[1, '1 Takt'], [2, '2'], [4, '4']], (v) => { prefs.lead = +v; });
 options($('chips'), INSTRUMENTS.map((i) => [i.id, i.name]), (v) => { prefs.ins = v; });
 options($('values'), [[16, 'Viertel'], [8, 'Achtel'], [4, 'Sechzehntel'], [2, '32tel'], [1, '64tel']].map(([v, l]) => [v, noteIcon(v), l]), (v) => { prefs.value = +v; });
 const keys = INSTRUMENTS.map((i) => `<button data-i="${i.id}">${i.short}</button>`).join('');
 $('keys').innerHTML = keys;
 $('pads').innerHTML = keys;
+$('fix-keys').innerHTML = keys;
 $('sig').innerHTML = TIME_SIGNATURES.map((s) => `<option>${s}</option>`).join('');
 
 $('drum').addEventListener('pointerdown', (e) => strike(prefs.ins, e, $('drum')));
 $('pads').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (b) strike(b.dataset.i, e, b); });
 document.addEventListener('pointerup', () => { if (!audio.ready()) audio.unlock().catch(() => {}); });
 $('stage').addEventListener('contextmenu', (e) => e.preventDefault());
-$('stage').addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+$('stage').addEventListener('touchstart', (e) => { if (!e.target.closest('#mic')) e.preventDefault(); }, { passive: false });
 $('stage').addEventListener('keydown', (e) => {
-  const b = e.target.closest('button');
+  const b = e.target.closest('#drum, #pads button');
   if (!b || e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.stopPropagation();
   strike(b.dataset.i ?? prefs.ins, e, b);
@@ -435,10 +588,18 @@ $('notes').onclick = (e) => {
   if (transport) return;
   const r = $('notes').getBoundingClientRect();
   const { t, exact } = timeAt(geo, e.clientX - r.left, e.clientY - r.top);
+  if (exact) {
+    // Antippen einer unsicheren Note öffnet die Korrektur.
+    const shown = core.displayPositions(song);
+    const there = song.hits.filter((h) => shown.get(h) === t);
+    if (there.some((h) => h.u) || (fixing !== null && there.length)) { openFix((there.find((h) => h.u) ?? there[0]).t); return; }
+  }
+  fixing = null;
   const v = prefs.value;
   const start = Math.floor(t / meter(song).len) * meter(song).len;
   cursor = exact ? t : start + Math.floor((t - start) / v) * v;
   placeCursor();
+  sync();
 };
 
 $('songs').onclick = () => { halt(); saveNow(); listSongs(); $('dlg-songs').showModal(); };
@@ -476,7 +637,7 @@ addEventListener('keydown', (e) => {
     if (e.key === 'Backspace') $('del').click();
   }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { halt(); saveNow(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { halt(); if ($('dlg-learn').open && stopTeaching) $('dlg-learn').close(); saveNow(); } });
 addEventListener('pagehide', saveNow);
 
 const resized = new ResizeObserver(() => render());
